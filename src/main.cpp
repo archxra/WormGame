@@ -19,6 +19,7 @@
 #include <iomanip>
 #include <cstdlib>
 #include <ctime>
+#include <cmath> // For atan2
 
 // --- FORWARD DECLARATIONS & GLOBALS ---
 void framebuffer_size_callback(GLFWwindow* window, int width, int height);
@@ -32,14 +33,13 @@ glm::vec3 getNewFoodPosition(const std::deque<glm::vec3>& worm_body);
 unsigned int SCR_WIDTH = 800;
 unsigned int SCR_HEIGHT = 600;
 const int PLAY_AREA_SIZE = 19;
-float cameraHeight = ( (float)PLAY_AREA_SIZE / tan(glm::radians(45.0f / 2.0f)) ) + 2.0f;
+float cameraHeight = ( (float)PLAY_AREA_SIZE / tan(glm::radians(45.0f / 2.0f)) ) + 5.0f;
 glm::vec3 cameraPos = glm::vec3(0.0f, cameraHeight, 0.0f);
 glm::vec3 cameraFront = glm::vec3(0.0f, -1.0f, 0.0f);
 glm::vec3 cameraUp = glm::vec3(0.0f, 0.0f, -1.0f);
 enum Direction { UP, DOWN, LEFT, RIGHT };
 Direction wormDir = RIGHT;
 bool game_over = false;
-
 
 // --- MAIN FUNCTION ---
 int main() {
@@ -59,7 +59,10 @@ int main() {
     glEnable(GL_DEPTH_TEST);
 
     GLuint shaderProgram = createShaderProgram("src/shaders/object.vert", "src/shaders/object.frag");
-    Mesh wormSegmentModel = loadModel("assets/models/worm_segment.obj");
+    
+    Mesh headModel = loadModel("assets/models/worm_head.obj");
+    Mesh bodyModel = loadModel("assets/models/worm_body.obj");
+    Mesh tailModel = loadModel("assets/models/worm_tail.obj");
     Mesh foodModel = loadModel("assets/models/food.obj");
     Mesh groundModel = loadModel("assets/models/ground.obj");
     Mesh wallModel = loadModel("assets/models/wall.obj");
@@ -121,23 +124,48 @@ int main() {
         glm::mat4 view = glm::lookAt(cameraPos, cameraPos + cameraFront, cameraUp);
         glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
         glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "view"), 1, GL_FALSE, glm::value_ptr(view));
-        
-        // Corrected uniform calls
         glUniform3fv(glGetUniformLocation(shaderProgram, "lightPos"), 1, glm::value_ptr(lightPos));
         glUniform3fv(glGetUniformLocation(shaderProgram, "viewPos"), 1, glm::value_ptr(cameraPos));
-        
         glUniform1i(glGetUniformLocation(shaderProgram, "diffuseMap"), 0);
         glUniform1i(glGetUniformLocation(shaderProgram, "normalMap"), 1);
 
         glUniform1i(glGetUniformLocation(shaderProgram, "useNormalMap"), 1);
         glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, wormDiffuseMap);
         glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, wormNormalMap);
-        glBindVertexArray(wormSegmentModel.VAO);
-        for (const auto& segment_pos : worm_body) {
-            glm::mat4 model = glm::mat4(1.0f); model = glm::translate(model, segment_pos);
+        
+        // ### FINAL FIX: INTELLIGENT DRAWING LOOP WITH CORRECT, SIMPLIFIED ROTATION ###
+        for (size_t i = 0; i < worm_body.size(); ++i) {
+            glm::vec3 segment_pos = worm_body[i];
+            glm::vec3 direction_vec = glm::vec3(1.0f, 0.0f, 0.0f); // Default to RIGHT
+            Mesh current_mesh;
+
+            if (i == 0) { // HEAD
+                current_mesh = headModel;
+                if (wormDir == UP) direction_vec = glm::vec3(0.0f, 0.0f, -1.0f);
+                else if (wormDir == DOWN) direction_vec = glm::vec3(0.0f, 0.0f, 1.0f);
+                else if (wormDir == LEFT) direction_vec = glm::vec3(-1.0f, 0.0f, 0.0f);
+                // No 'else' needed, default is RIGHT
+            } else { // BODY OR TAIL
+                direction_vec = worm_body[i - 1] - segment_pos;
+                current_mesh = (i == worm_body.size() - 1) ? tailModel : bodyModel;
+            }
+
+            // Use atan2 to get the angle from the direction vector.
+            // This works for any direction on the XZ plane.
+            float rotation_angle = -glm::degrees(atan2(direction_vec.z, direction_vec.x));
+            
+            glBindVertexArray(current_mesh.VAO);
+            glm::mat4 model = glm::mat4(1.0f);
+            model = glm::translate(model, segment_pos);
+            // Single, correct rotation around the Y-axis (the "up" axis).
+            model = glm::rotate(model, glm::radians(rotation_angle), glm::vec3(0.0f, 1.0f, 0.0f));
+            
             glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(model));
-            glDrawElements(GL_TRIANGLES, wormSegmentModel.indexCount, GL_UNSIGNED_INT, 0);
+            glDrawElements(GL_TRIANGLES, current_mesh.indexCount, GL_UNSIGNED_INT, 0);
         }
+
+        // Draw Food, Ground, Walls (no changes)
+        // ... (rest of the drawing code is the same)
         glUniform1i(glGetUniformLocation(shaderProgram, "useNormalMap"), 0);
         glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, foodDiffuseMap);
         glBindVertexArray(foodModel.VAO);
@@ -222,8 +250,7 @@ GLuint createShaderProgram(const char* vertexPath, const char* fragmentPath) {
         vertexCode = vShaderStream.str(); fragmentCode = fShaderStream.str();
     } catch (std::ifstream::failure& e) { std::cout << "ERROR::SHADER::FILE_NOT_SUCCESFULLY_READ: " << e.what() << std::endl; return 0; }
     const char* vShaderCode = vertexCode.c_str(); const char* fShaderCode = fragmentCode.c_str();
-    GLuint vertex, fragment; int success; 
-    char infoLog[512]; // Correctly declared as a character array
+    GLuint vertex, fragment; int success; char infoLog[512];
     vertex = glCreateShader(GL_VERTEX_SHADER); glShaderSource(vertex, 1, &vShaderCode, NULL); glCompileShader(vertex);
     glGetShaderiv(vertex, GL_COMPILE_STATUS, &success);
     if (!success) { glGetShaderInfoLog(vertex, 512, NULL, infoLog); std::cout << "ERROR::SHADER::VERTEX::COMPILATION_FAILED\n" << infoLog << std::endl; }
@@ -250,21 +277,11 @@ GLuint loadTexture(const char* path) {
 Mesh loadModel(const char* path) {
     Assimp::Importer importer; const aiScene* scene = importer.ReadFile(path, aiProcess_Triangulate | aiProcess_FlipUVs | aiProcess_CalcTangentSpace | aiProcess_GenSmoothNormals);
     if (!scene || scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE || !scene->mRootNode || scene->mNumMeshes < 1) { std::cout << "ERROR::ASSIMP::" << importer.GetErrorString() << " for model " << path << std::endl; return {}; }
-    
-    // Correctly get the first mesh
-    aiMesh* mesh = scene->mMeshes[0];
-    
-    std::vector<float> vertexData;
+    aiMesh* mesh = scene->mMeshes[0]; std::vector<float> vertexData;
     for (unsigned int i = 0; i < mesh->mNumVertices; i++) {
         vertexData.push_back(mesh->mVertices[i].x); vertexData.push_back(mesh->mVertices[i].y); vertexData.push_back(mesh->mVertices[i].z);
         if (mesh->HasNormals()) { vertexData.push_back(mesh->mNormals[i].x); vertexData.push_back(mesh->mNormals[i].y); vertexData.push_back(mesh->mNormals[i].z); }
-        
-        // Correctly get texture coordinates
-        if (mesh->mTextureCoords[0]) { 
-            vertexData.push_back(mesh->mTextureCoords[0][i].x); 
-            vertexData.push_back(mesh->mTextureCoords[0][i].y); 
-        }
-        
+        if (mesh->mTextureCoords[0]) { vertexData.push_back(mesh->mTextureCoords[0][i].x); vertexData.push_back(mesh->mTextureCoords[0][i].y); }
         if (mesh->HasTangentsAndBitangents()) { vertexData.push_back(mesh->mTangents[i].x); vertexData.push_back(mesh->mTangents[i].y); vertexData.push_back(mesh->mTangents[i].z); }
         if (mesh->HasTangentsAndBitangents()) { vertexData.push_back(mesh->mBitangents[i].x); vertexData.push_back(mesh->mBitangents[i].y); vertexData.push_back(mesh->mBitangents[i].z); }
     }
@@ -275,11 +292,8 @@ Mesh loadModel(const char* path) {
     }
     Mesh resultMesh; resultMesh.indexCount = indices.size();
     glGenVertexArrays(1, &resultMesh.VAO); glGenBuffers(1, &resultMesh.VBO); glGenBuffers(1, &resultMesh.EBO);
-    glBindVertexArray(resultMesh.VAO);
-    glBindBuffer(GL_ARRAY_BUFFER, resultMesh.VBO);
-    glBufferData(GL_ARRAY_BUFFER, vertexData.size() * sizeof(float), &vertexData[0], GL_STATIC_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, resultMesh.EBO);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.size() * sizeof(unsigned int), &indices[0], GL_STATIC_DRAW);
+    glBindVertexArray(resultMesh.VAO); glBindBuffer(GL_ARRAY_BUFFER, resultMesh.VBO); glBufferData(GL_ARRAY_BUFFER, vertexData.size() * sizeof(float), &vertexData[0], GL_STATIC_DRAW);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, resultMesh.EBO); glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.size() * sizeof(unsigned int), &indices[0], GL_STATIC_DRAW);
     glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 14 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(1); glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 14 * sizeof(float), (void*)(3 * sizeof(float)));
     glEnableVertexAttribArray(2); glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 14 * sizeof(float), (void*)(6 * sizeof(float)));
