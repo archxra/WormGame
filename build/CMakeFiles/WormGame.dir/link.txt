@@ -1,0 +1,1 @@
+/usr/bin/c++ -Wl,--dependency-file=CMakeFiles/WormGame.dir/link.d CMakeFiles/WormGame.dir/src/main.cpp.o -o WormGame  /usr/lib/libGL.so /usr/lib/libGLEW.so /usr/lib/libglfw.so.3.4 -lglm -lassimp

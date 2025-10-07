@@ -1,0 +1,3 @@
+/home/erasyl/Құжаттар/AITU/3rd_course/1st_trimester/Graphics/Midterm/build/CMakeFiles/WormGame.dir
+/home/erasyl/Құжаттар/AITU/3rd_course/1st_trimester/Graphics/Midterm/build/CMakeFiles/edit_cache.dir
+/home/erasyl/Құжаттар/AITU/3rd_course/1st_trimester/Graphics/Midterm/build/CMakeFiles/rebuild_cache.dir
